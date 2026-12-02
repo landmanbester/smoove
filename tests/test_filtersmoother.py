@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from smoove.filter import Kfilter
-from smoove.smoother import RTSsmoother
+from smoove.filter import Kfilter, Kfilter_fast, evidence_fast
+from smoove.smoother import RTSsmoother, RTSsmoother_fast
 
 pmp = pytest.mark.parametrize
 
@@ -47,3 +47,50 @@ def test_filtersmoother(a, b, c, N):
     Iin = np.abs(diff) <= np.sqrt(covs[:, 0, 0])
     frac_in = np.sum(Iin) / Iin.size
     assert frac_in >= 0.4
+
+
+@pmp("seed", (0, 1, 2))
+def test_fast_matches_reference(seed):
+    """Kfilter_fast/RTSsmoother_fast agree with Kfilter/RTSsmoother.
+
+    Kfilter does not update at x[0], so w[0] = 0 makes the two comparable.
+    """
+    rng = np.random.default_rng(seed)
+    N = 64
+    x = np.sort(rng.random(N))
+    y = np.sin(6 * x) + 0.1 * rng.standard_normal(N)
+    w = rng.uniform(1.0, 10.0, N)
+    w[0] = 0.0
+    w[rng.choice(np.arange(1, N), 5, replace=False)] = 0.0
+    m0 = np.array((0.1, -0.3))
+    P0 = np.array(((2.0, 0.3), (0.3, 5.0)))
+    H = np.array([[1.0, 0.0]])
+    sigmaf = 3.0
+    m, P, Z = Kfilter(sigmaf, x, y, w, m0, P0, H)
+    mf, Pf, Zf = Kfilter_fast(sigmaf, x, y, w, m0, P0)
+    np.testing.assert_allclose(mf, m, rtol=1e-9, atol=1e-12)
+    np.testing.assert_allclose(Pf, P, rtol=1e-9, atol=1e-12)
+    np.testing.assert_allclose(Zf, Z.squeeze(), rtol=1e-9)
+    np.testing.assert_allclose(evidence_fast(sigmaf, x, y, w, m0, P0), Zf, rtol=1e-12)
+    ms, Ps = RTSsmoother(m, P, x, sigmaf)
+    msf, Psf = RTSsmoother_fast(mf, Pf, x, sigmaf)
+    np.testing.assert_allclose(msf, ms, rtol=1e-7, atol=1e-10)
+    np.testing.assert_allclose(Psf, Ps, rtol=1e-7, atol=1e-10)
+
+
+def test_fast_filter_ignores_masked_data():
+    """Data at w == 0 never enters, even when non-finite."""
+    rng = np.random.default_rng(0)
+    N = 32
+    x = np.linspace(0, 1, N)
+    y = np.sin(6 * x) + 0.1 * rng.standard_normal(N)
+    w = np.ones(N)
+    w[[0, 7, 20]] = 0.0
+    y2 = y.copy()
+    y2[[0, 7, 20]] = [np.inf, -np.inf, np.nan]
+    m0 = np.zeros(2)
+    P0 = np.eye(2)
+    ref = Kfilter_fast(10.0, x, y, w, m0, P0)
+    out = Kfilter_fast(10.0, x, y2, w, m0, P0)
+    for a, b in zip(ref, out, strict=True):
+        assert np.array_equal(a, b)
