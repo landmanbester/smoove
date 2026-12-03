@@ -5,11 +5,7 @@ import sympy as sm
 class mat52:
     def __init__(self):
         sigmaf, l, xx = sm.symbols("sigma l xx", real=True)
-        kernel = (
-            sigmaf**2
-            * sm.exp(-sm.sqrt(5) * xx / l)
-            * (1 + sm.sqrt(5) * xx / l + 5 * xx**2 / (3 * l**2))
-        )
+        kernel = sigmaf**2 * sm.exp(-sm.sqrt(5) * xx / l) * (1 + sm.sqrt(5) * xx / l + 5 * xx**2 / (3 * l**2))
         dkdsig = kernel.diff(sigmaf)
         dkdl = kernel.diff(l)
 

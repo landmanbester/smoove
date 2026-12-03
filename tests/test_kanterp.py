@@ -12,9 +12,9 @@ pmp = pytest.mark.parametrize
 
 
 def func(x, a, b, c):
-    return a * np.sin(b * x) * np.exp(c * x), a * b * np.cos(b * x) * np.exp(
+    return a * np.sin(b * x) * np.exp(c * x), a * b * np.cos(b * x) * np.exp(c * x) + a * c * np.sin(b * x) * np.exp(
         c * x
-    ) + a * c * np.sin(b * x) * np.exp(c * x)
+    )
 
 
 @pmp("a", (-10, 20))
@@ -150,9 +150,7 @@ def test_kanterp_scale_invariance():
     np.testing.assert_allclose((res2.muf - 3) / 7, res.muf, rtol=1e-6, atol=1e-6)
     np.testing.assert_allclose(res2.covf / 49, res.covf, rtol=1e-5)
     # sigmaf is in units of y / x**1.5 and sigman in units of y * sqrt(w)
-    np.testing.assert_allclose(
-        res2.theta, res.theta * [7 / 1000**1.5, 7 * np.sqrt(1e-3)], rtol=1e-5
-    )
+    np.testing.assert_allclose(res2.theta, res.theta * [7 / 1000**1.5, 7 * np.sqrt(1e-3)], rtol=1e-5)
 
 
 def test_kanterp_warm_start():
