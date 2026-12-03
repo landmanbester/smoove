@@ -118,6 +118,7 @@ dev = [
     "tbump>=6.11.0",
     "pre-commit>=4.0.0",
     "matplotlib>=3.10.7; python_version >= '3.11'",
+    "ipdb",
 ]
 test = [
     "pytest>=8.0.0",
