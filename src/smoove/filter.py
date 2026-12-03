@@ -93,3 +93,110 @@ def Kfilter2(sigmaf, x, y, w, m0, P0, H):
         # P[k, :, :] = Pp - K @ S @ K.T
 
     return m, P, Z
+
+
+@numba.njit(nogil=True, fastmath=False, cache=True)
+def Kfilter_fast(sigmaf, x, y, w, m0, P0):
+    """Kalman filter for the 2nd order integrated Wiener process, written out for 2x2 states.
+
+    The state is ``[f, f']`` and only ``f`` is observed. Unlike ``Kfilter``, the
+    measurement update is also applied at ``x[0]``, so ``m0`` and ``P0`` are a prior
+    at ``x[0]`` rather than the filtered state there. Points with ``w == 0`` are
+    skipped, so ``y`` may hold anything (even non-finite values) at those points.
+
+    Args:
+        sigmaf: Driving noise standard deviation of ``f''``.
+        x: Strictly increasing coordinates, shape (N,).
+        y: Observations, shape (N,).
+        w: Inverse noise variances (zero for missing data), shape (N,).
+        m0: Prior state mean at ``x[0]``, shape (2,).
+        P0: Prior state covariance at ``x[0]``, shape (2, 2).
+
+    Returns:
+        m: Filtered means, shape (N, 2).
+        P: Filtered covariances, shape (N, 2, 2).
+        Z: ``sum(v**2 / S + log(S))`` over observed points, i.e. twice the negative
+            log marginal likelihood up to a constant.
+    """
+    N = x.size
+    q = sigmaf * sigmaf
+    m = np.empty((N, 2), dtype=np.float64)
+    P = np.empty((N, 2, 2), dtype=np.float64)
+    mp0 = m0[0]
+    mp1 = m0[1]
+    pp00 = P0[0, 0]
+    pp01 = P0[0, 1]
+    pp11 = P0[1, 1]
+    Z = 0.0
+    for k in range(N):
+        if k > 0:
+            # predict with A = [[1, d], [0, 1]] and Q = q [[d^3/3, d^2/2], [d^2/2, d]]
+            d = x[k] - x[k - 1]
+            d2 = d * d
+            f0 = m[k - 1, 0]
+            f1 = m[k - 1, 1]
+            p00 = P[k - 1, 0, 0]
+            p01 = P[k - 1, 0, 1]
+            p11 = P[k - 1, 1, 1]
+            mp0 = f0 + d * f1
+            mp1 = f1
+            pp00 = p00 + 2.0 * d * p01 + d2 * p11 + q * d2 * d / 3.0
+            pp01 = p01 + d * p11 + q * d2 / 2.0
+            pp11 = p11 + q * d
+        if w[k] > 0.0:
+            # S^{-1} written in terms of the weight so that w -> 0 stays finite
+            Sinv = w[k] / (1.0 + w[k] * pp00)
+            v = y[k] - mp0
+            k0 = pp00 * Sinv
+            k1 = pp01 * Sinv
+            m[k, 0] = mp0 + k0 * v
+            m[k, 1] = mp1 + k1 * v
+            # cancellation-free forms of Pp - K H Pp
+            P[k, 0, 0] = pp00 / (1.0 + w[k] * pp00)
+            P[k, 0, 1] = pp01 / (1.0 + w[k] * pp00)
+            P[k, 1, 1] = pp11 - k1 * pp01
+            Z += v * v * Sinv - np.log(Sinv)
+        else:
+            m[k, 0] = mp0
+            m[k, 1] = mp1
+            P[k, 0, 0] = pp00
+            P[k, 0, 1] = pp01
+            P[k, 1, 1] = pp11
+        P[k, 1, 0] = P[k, 0, 1]
+    return m, P, Z
+
+
+@numba.njit(nogil=True, fastmath=False, cache=True)
+def evidence_fast(sigmaf, x, y, w, m0, P0):
+    """``Z`` from ``Kfilter_fast`` without storing the filtered states.
+
+    Used inside the hyperparameter optimisation, where only ``Z`` is needed.
+    """
+    N = x.size
+    q = sigmaf * sigmaf
+    f0 = m0[0]
+    f1 = m0[1]
+    p00 = P0[0, 0]
+    p01 = P0[0, 1]
+    p11 = P0[1, 1]
+    Z = 0.0
+    for k in range(N):
+        if k > 0:
+            d = x[k] - x[k - 1]
+            d2 = d * d
+            f0 = f0 + d * f1
+            p00 = p00 + 2.0 * d * p01 + d2 * p11 + q * d2 * d / 3.0
+            p01 = p01 + d * p11 + q * d2 / 2.0
+            p11 = p11 + q * d
+        if w[k] > 0.0:
+            Sinv = w[k] / (1.0 + w[k] * p00)
+            v = y[k] - f0
+            k0 = p00 * Sinv
+            k1 = p01 * Sinv
+            f0 = f0 + k0 * v
+            f1 = f1 + k1 * v
+            p11 = p11 - k1 * p01
+            p01 = p01 / (1.0 + w[k] * p00)
+            p00 = p00 / (1.0 + w[k] * p00)
+            Z += v * v * Sinv - np.log(Sinv)
+    return Z
