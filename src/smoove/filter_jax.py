@@ -16,6 +16,15 @@ import jax.numpy as jnp
 from jax import Array, lax
 
 
+def _as_float(*args) -> tuple[Array, ...]:
+    """Cast to one floating dtype, so the ``lax.scan`` carry keeps its dtype.
+
+    Integer inputs (e.g. ``P0 = np.diag([10, 100])``) become the default float.
+    """
+    dtype = jnp.result_type(float, *args)
+    return tuple(jnp.asarray(a, dtype=dtype) for a in args)
+
+
 def _predict(m: Array, P: Array, d: Array, q: Array) -> tuple[Array, Array]:
     """Predict with A = [[1, d], [0, 1]] and Q = q [[d^3/3, d^2/2], [d^2/2, d]]."""
     d2 = d * d
@@ -51,6 +60,7 @@ def Kfilter(
         Z: ``sum(v**2 / S + log(S))`` over observed points, i.e. twice the negative
             log marginal likelihood up to a constant.
     """
+    sigmaf, x, y, w, m0, P0 = _as_float(sigmaf, x, y, w, m0, P0)
     q = sigmaf * sigmaf
     d = jnp.diff(x, prepend=x[:1])  # d = 0 at x[0], so the first prediction is the prior
     obs = w > 0.0
@@ -59,7 +69,9 @@ def Kfilter(
     ws = jnp.where(obs, w, 1.0)
     ys = jnp.where(obs, y, 0.0)
 
-    def step(carry, inputs):
+    def step(
+        carry: tuple[Array, Array], inputs: tuple[Array, Array, Array, Array]
+    ) -> tuple[tuple[Array, Array], tuple[Array, Array, Array]]:
         m, P = carry
         d_k, y_k, w_k, obs_k = inputs
         mp, Pp = _predict(m, P, d_k, q)
@@ -109,10 +121,13 @@ def RTSsmoother(m: Array, P: Array, x: Array, sigmaf: Array) -> tuple[Array, Arr
         ms: Smoothed means, shape (N, 2).
         Ps: Smoothed covariances, shape (N, 2, 2).
     """
+    m, P, x, sigmaf = _as_float(m, P, x, sigmaf)
     q = sigmaf * sigmaf
     d = jnp.diff(x)
 
-    def step(carry, inputs):
+    def step(
+        carry: tuple[Array, Array], inputs: tuple[Array, Array, Array]
+    ) -> tuple[tuple[Array, Array], tuple[Array, Array]]:
         ms_next, Ps_next = carry
         m_k, P_k, d_k = inputs
         mp, Pp = _predict(m_k, P_k, d_k, q)

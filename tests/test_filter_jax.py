@@ -13,7 +13,9 @@ from smoove.smoother import RTSsmoother_fast  # noqa: E402
 pmp = pytest.mark.parametrize
 
 
-def make_data(seed, N=64, nzero=5):
+def make_data(
+    seed: int, N: int = 64, nzero: int = 5
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     rng = np.random.default_rng(seed)
     x = np.sort(rng.uniform(0.0, 1.0, N))
     f = np.sin(6 * x) + 2 * x
@@ -30,7 +32,7 @@ def make_data(seed, N=64, nzero=5):
 
 @pmp("seed", range(4))
 @pmp("sigmaf", (0.1, 3.0, 50.0))
-def test_jax_matches_numba(seed, sigmaf):
+def test_jax_matches_numba(seed: int, sigmaf: float) -> None:
     x, y, w, m0, P0 = make_data(seed)
     m, P, Z = Kfilter_fast(sigmaf, x, y, w, m0, P0)
     ms, Ps = RTSsmoother_fast(m, P, x, sigmaf)
@@ -47,11 +49,11 @@ def test_jax_matches_numba(seed, sigmaf):
 
 
 @pmp("seed", range(3))
-def test_jax_evidence_gradient(seed):
+def test_jax_evidence_gradient(seed: int) -> None:
     """Gradient in (log sigmaf, log sigman) matches central differences of evidence_fast."""
     x, y, w, m0, P0 = make_data(seed)
 
-    def loss(logtheta):
+    def loss(logtheta: jax.Array) -> jax.Array:
         sigmaf, sigman = jnp.exp(logtheta)
         return evidence(sigmaf, x, y, w / sigman**2, m0, P0)
 
@@ -59,7 +61,7 @@ def test_jax_evidence_gradient(seed):
     g = np.asarray(jax.jit(jax.grad(loss))(jnp.asarray(logtheta)))
     assert np.all(np.isfinite(g))
 
-    def loss_np(lt):
+    def loss_np(lt: np.ndarray) -> float:
         return evidence_fast(np.exp(lt[0]), x, y, w / np.exp(lt[1]) ** 2, m0, P0)
 
     h = 1e-5
@@ -69,9 +71,24 @@ def test_jax_evidence_gradient(seed):
     np.testing.assert_allclose(g, gfd, rtol=1e-6, atol=1e-6)
 
 
-def test_jax_vmap_over_sigmaf():
+def test_jax_vmap_over_sigmaf() -> None:
     x, y, w, m0, P0 = make_data(0)
     sigmafs = np.array([0.1, 1.0, 10.0])
     Zs = jax.vmap(evidence, in_axes=(0, None, None, None, None, None))(sigmafs, x, y, w, m0, P0)
     expected = [evidence_fast(s, x, y, w, m0, P0) for s in sigmafs]
     np.testing.assert_allclose(Zs, expected, rtol=1e-10)
+
+
+def test_jax_integer_inputs() -> None:
+    """Integer x, w, sigmaf and prior are cast to float rather than breaking lax.scan."""
+    _, y, w, m0, P0 = make_data(1)
+    xi = np.arange(y.size)
+    wi = np.where(w > 0, 2, 0)
+    m, P, Z = Kfilter_fast(1.0, xi.astype(float), y, wi.astype(float), m0, P0)
+    ms, _ = RTSsmoother_fast(m, P, xi.astype(float), 1.0)
+
+    mj, Pj, Zj = jax.jit(Kfilter)(1, xi, y, wi, np.zeros(2, dtype=int), np.diag([10, 100]))
+    msj, _ = jax.jit(RTSsmoother)(mj, Pj, xi, 1)
+
+    np.testing.assert_allclose(Zj, Z, rtol=1e-10)
+    np.testing.assert_allclose(msj, ms, rtol=1e-9, atol=1e-11)
