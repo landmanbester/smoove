@@ -1,7 +1,5 @@
-"""
-author - Landman Bester
-email  - lbester@sarao.ac.za
-date   - 07/09/2022
-"""
+"""Miscellaneous fast smoothing utilities"""
 
-__version__ = "0.0.1"
+__version__ = "0.0.0"
+
+__all__ = ["__version__"]

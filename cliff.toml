@@ -1,0 +1,98 @@
+# git-cliff configuration
+# See https://git-cliff.org/docs/configuration
+
+[changelog]
+header = """# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n
+"""
+# A squash merge ends its subject with " (#N)", N being the PR the template links
+# from commit.remote.pr_number, so only that exact suffix is dropped. Any other
+# "(#N)" is kept: in a merge-commit repo it is an issue the author referenced, and
+# with no PR data (--offline, or GitHub's rate limit) it is the only reference.
+body = """
+{%- macro remote_url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+
+{% if version -%}
+    ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+    ## [Unreleased]
+{% endif -%}
+
+{% for group, commits in commits | group_by(attribute="group") %}
+    ### {{ group | striptags | trim }}
+    {% for commit in commits %}
+        {% set subject = commit.message | split(pat="\n") | first | trim -%}
+        {% if commit.remote.pr_number %}{% set subject = subject | trim_end_matches(pat=" (#" ~ commit.remote.pr_number ~ ")") %}{% endif -%}
+        - {% if commit.breaking %}**BREAKING:** {% endif %}{% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ subject | upper_first }}\
+          {% if commit.remote.pr_number %} ([#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }})){% endif %}\
+    {% endfor %}
+{% endfor %}
+\n
+"""
+footer = """
+{%- macro remote_url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+
+{% for release in releases -%}
+    {% if release.version -%}
+        {% if release.previous.version -%}
+            [{{ release.version | trim_start_matches(pat="v") }}]: {{ self::remote_url() }}/compare/{{ release.previous.version }}...{{ release.version }}
+        {% else -%}
+            [{{ release.version | trim_start_matches(pat="v") }}]: {{ self::remote_url() }}/releases/tag/{{ release.version }}
+        {% endif -%}
+    {% else -%}
+        {% if release.previous.version -%}
+            [Unreleased]: {{ self::remote_url() }}/compare/{{ release.previous.version }}...HEAD
+        {% endif -%}
+    {% endif -%}
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+split_commits = false
+# Unconventional commits (kept by filter_unconventional = false) carry their whole
+# message, which for a squash merge can run to hundreds of lines; the body template
+# renders only the first line. The body is not stripped here, because git-cliff
+# parses after preprocessing and a `BREAKING CHANGE:` footer must survive.
+commit_preprocessors = []
+commit_parsers = [
+    { message = "^feat", group = "Added" },
+    { message = "^fix", group = "Fixed" },
+    { message = "^refactor", group = "Changed" },
+    { message = "^perf", group = "Changed" },
+    { message = "^docs", group = "Documentation" },
+    { message = "^deps", group = "Dependencies" },
+    { message = "^chore\\(deps\\)", group = "Dependencies" },
+    { message = "^chore\\(release\\)", skip = true },
+    { message = "^chore: update cab definitions", skip = true },
+    { message = "^chore", group = "Miscellaneous" },
+    { message = "^ci", group = "CI" },
+    { message = "^style", skip = true },
+    { message = "^test", group = "Testing" },
+    { message = "^manually revert", group = "Fixed" },
+    { message = "^Merge", skip = true },
+    { message = ".*", group = "Other" },
+]
+# A breaking commit (`type!:` or a `BREAKING CHANGE:` footer) is never dropped by a
+# skip parser, and the body template prefixes it with **BREAKING:**.
+protect_breaking_commits = true
+filter_commits = false
+tag_pattern = "v[0-9].*"
+skip_tags = ""
+ignore_tags = ""
+topo_order = false
+sort_commits = "newest"
+
+[remote.github]
+owner = "landmanbester"
+repo = "smoove"
