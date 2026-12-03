@@ -1,4 +1,4 @@
-def onboard():
+def onboard() -> None:
     """Print setup instructions for CI/CD, PyPI publishing, and GitHub configuration."""
     print(
         """
