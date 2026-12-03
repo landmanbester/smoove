@@ -8,9 +8,9 @@ pmp = pytest.mark.parametrize
 
 
 def func(x, a, b, c):
-    return a * np.sin(b * x) * np.exp(c * x), a * b * np.cos(b * x) * np.exp(
+    return a * np.sin(b * x) * np.exp(c * x), a * b * np.cos(b * x) * np.exp(c * x) + a * c * np.sin(b * x) * np.exp(
         c * x
-    ) + a * c * np.sin(b * x) * np.exp(c * x)
+    )
 
 
 @pmp("a", (-10, 1, 20))

@@ -209,9 +209,7 @@ def kanterp(
     y = np.asarray(y, dtype=np.float64)
     w = np.asarray(w, dtype=np.float64)
     if x.ndim != 1 or y.shape != x.shape or w.shape != x.shape:
-        raise ValueError(
-            f"x, y and w must be 1D arrays of the same shape, got {x.shape}, {y.shape} and {w.shape}"
-        )
+        raise ValueError(f"x, y and w must be 1D arrays of the same shape, got {x.shape}, {y.shape} and {w.shape}")
     if not np.all(np.isfinite(x)):
         raise ValueError("x must be finite")
     if np.any(np.diff(x) <= 0.0):
@@ -239,9 +237,7 @@ def kanterp(
     wn = w / wbar
     I = wn > 0.0  # weights negligible next to the mean underflow to zero
     if I.sum() < MIN_POINTS:
-        raise ValueError(
-            f"kanterp needs at least {MIN_POINTS} points with non-negligible weight, got {I.sum()}"
-        )
+        raise ValueError(f"kanterp needs at least {MIN_POINTS} points with non-negligible weight, got {I.sum()}")
     yloc = weighted_median(y[I], wn[I])
     yscale = 1.4826 * weighted_median(np.abs(y[I] - yloc), wn[I])
     if yscale == 0.0:
@@ -257,10 +253,7 @@ def kanterp(
     else:
         sigman_lo = sigman_min / tscale[1]
     if not 0.0 < sigman_lo < SIGMAN_MAX:
-        raise ValueError(
-            f"sigman_min must be in (0, {SIGMAN_MAX * tscale[1]:.3e}) for these data, "
-            f"got {sigman_min}"
-        )
+        raise ValueError(f"sigman_min must be in (0, {SIGMAN_MAX * tscale[1]:.3e}) for these data, got {sigman_min}")
     bnds = (
         (np.log(SIGMAF_BOUNDS[0]), np.log(SIGMAF_BOUNDS[1])),
         (np.log(sigman_lo), np.log(SIGMAN_MAX)),

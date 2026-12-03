@@ -1,7 +1,28 @@
 # smoove
+
 Miscellaneous fast smoothing utilities
 
+## Installation
+
+```bash
+pip install smoove              # lightweight: the `smoove` CLI, runs commands in a container
+pip install "smoove[full]"      # Python 3.11+: numpy, scipy, numba, sympy; runs natively and gives the library
+pip install "smoove[full,jax]"  # adds jax for smoove.filter_jax
+```
+
+The container image is `ghcr.io/landmanbester/smoove`.
+
+## Usage
+
+```bash
+smoove --help
+```
+
+The Stimela cabs for the commands are in `src/smoove/cabs/`.
+
 ## Robust smoothing with `kanterp`
+
+Needs `smoove[full]`.
 
 `kanterp` smooths 1D data with a cubic smoothing spline (integrated Wiener process) prior
 and Student-t noise, so isolated outliers barely move the fit. Points with `w == 0` are
