@@ -8,7 +8,7 @@ name = "smoove"
 version = "0.0.1"
 description = "Miscellaneous fast smoothing utilities"
 readme = {file = "README.md", content-type = "text/markdown"}
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 license = {text = "MIT"}
 keywords = ["smoothing", "kalman-filter", "gaussian-process", "numerical", "signal-processing"]
 authors = [
@@ -34,11 +34,11 @@ dependencies = [
     "numpy>=1.20",
     "scipy>=1.7",
     "numba>=0.55",
-    "matplotlib>=3.10",
-    "sympy>=1.14",
-    "jax>=0.8.1",
-    "optax>=0.2.6"
+    "sympy>=1.14"
 ]
+
+[project.optional-dependencies]
+jax = ["jax>=0.4.30"]
 
 
 [project.urls]
@@ -51,13 +51,15 @@ Changelog = "https://github.com/landmanbester/smoove/releases"
 dev = [
     "pytest>=6.2.2",
     "ruff>=0.1.0",
-    "pre-commit>=4.0",
-    "matplotlib>=3.10",
+    "pre-commit>=4.0.0",
+    "matplotlib>=3.10.7",
+    "jax>=0.4.30",
     "PyQt5>=5.15",
-    "ipdb"
+    "ipdb",
 ]
 test = [
     "pytest>=6.2.2",
+    "jax>=0.4.30",
 ]
 
 [tool.ruff]
