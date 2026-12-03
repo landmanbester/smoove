@@ -1,6 +1,6 @@
 [project]
 name = "smoove"
-version = "0.0.0"
+version = "0.1.0"
 description = "Miscellaneous fast smoothing utilities"
 readme = "README.md"
 requires-python = ">=3.10"

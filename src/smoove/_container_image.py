@@ -1,4 +1,4 @@
-CONTAINER_IMAGE = "ghcr.io/landmanbester/smoove:latest"
+CONTAINER_IMAGE = "ghcr.io/landmanbester/smoove:0.1.0"
 
 # Optional GPU passthrough for the container-fallback path.
 # Set GPU = True for a CUDA/GPU image, or "auto" to request a GPU only
