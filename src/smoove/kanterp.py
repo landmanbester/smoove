@@ -2,7 +2,7 @@ import numpy as np
 from scipy.optimize import fmin_l_bfgs_b as fmin
 from scipy.special import polygamma
 
-from smoove.filter import Kfilter, Kfilter2
+from smoove.filter import Kfilter
 from smoove.smoother import RTSsmoother
 from smoove.utils import nufunc
 
@@ -10,7 +10,7 @@ from smoove.utils import nufunc
 def evidence(theta, x, y, w, m0, P0, H):
     sigmaf = theta[0]
     sigman = theta[-1]
-    _, _, Z = Kfilter2(sigmaf, x, y, w / sigman**2, m0, P0, H)
+    _, _, Z = Kfilter(sigmaf, x, y, w / sigman**2, m0, P0, H)
     return Z
 
 
@@ -22,8 +22,8 @@ def kanterp(x, y, w, niter=5, nu=2, tol=1e-3, sigman_min=1e-2):
 
     y = f(x) + epsilon
 
-    where epsilon can be drawn from a Student's t-distribution. The aim
-    is to reconstruct the function f(.).
+    where epsilon is drawn from a Student's t-distribution.
+    The aim is to reconstruct the real valued function f(.).
 
     Inputs:
 
@@ -51,15 +51,13 @@ def kanterp(x, y, w, niter=5, nu=2, tol=1e-3, sigman_min=1e-2):
     I = w != 0.0
     med0 = np.median(y[I][0:5])
     m0 = np.array((med0, 1.0))
-    # P0 = np.array(((np.var(y[I][0:5] - med0), 0.0), (0.0, 1.0)))
     P0 = np.eye(M)
 
     mup = np.zeros_like(y)
     for k in range(niter):
         theta, fval, dinfo = fmin(
-            evidence, theta, args=(x, y, w, m0, P0, H), approx_grad=True, bounds=bnds
-        )  # ,
-        #   epsilon=1e-3)
+            evidence, theta, args=(x[I], y[I], w[I], m0, P0, H), approx_grad=True, bounds=bnds
+        )
         sigmaf = theta[0]
         sigman = theta[-1]
 
