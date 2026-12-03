@@ -75,6 +75,21 @@ def test_kanterp_small_binned():
     assert np.sqrt(np.mean((muf - f) ** 2)) < 0.15
 
 
+@pmp("seed", range(5))
+def test_kanterp_many_outliers(seed):
+    """Four large outliers in 32 bins must not flatten the fit.
+
+    Without the grid start the optimiser could get stuck on the evidence plateau at
+    small sigmaf, which fits a straight line through the trend.
+    """
+    x, y, w, f, zero = binned_data(nzero=0, outlier=0.0, seed=seed)
+    rng = np.random.default_rng(100 + seed)
+    idx = rng.choice(x.size, 4, replace=False)
+    y[idx] += 3.0 * rng.choice([-1.0, 1.0], 4)
+    res = kanterp(x, y, w)
+    assert np.sqrt(np.mean((res.muf - f) ** 2)) < 0.12
+
+
 def test_kanterp_lognormal_powerlaw():
     """log-normal scatter around a power law in baseline length is recovered."""
     rng = np.random.default_rng(1)
@@ -102,12 +117,33 @@ def test_kanterp_fixed_nu():
     assert kanterp(x, y, w, nu=5.0).nu != 5.0
 
 
+def test_kanterp_gaussian_limit():
+    """nu = inf with fixed_nu is plain Gaussian smoothing, and close to a large fixed nu."""
+    x, y, w, _, _ = binned_data(outlier=0.0)
+    res = kanterp(x, y, w, nu=np.inf, fixed_nu=True)
+    assert np.all(np.isfinite(res.muf)) and res.nu == np.inf
+    res2 = kanterp(x, y, w, nu=1e6, fixed_nu=True)
+    np.testing.assert_allclose(res2.muf, res.muf, atol=1e-3)
+    with pytest.raises(ValueError):
+        kanterp(x, y, w, nu=np.inf)
+
+
+@pmp("theta0", [1.0, (1.0, 2.0, 3.0), (1.0, -1.0), (np.nan, 1.0)])
+def test_kanterp_invalid_theta0(theta0):
+    with pytest.raises(ValueError, match="theta0"):
+        kanterp(*_valid(), theta0=theta0)
+
+
 def test_kanterp_scale_invariance():
     x, y, w, _, _ = binned_data()
     res = kanterp(x, y, w)
     res2 = kanterp(1000 * x + 5, 7 * y + 3, 1e-3 * w)
     np.testing.assert_allclose((res2.muf - 3) / 7, res.muf, rtol=1e-6, atol=1e-6)
     np.testing.assert_allclose(res2.covf / 49, res.covf, rtol=1e-5)
+    # sigmaf is in units of y / x**1.5 and sigman in units of y * sqrt(w)
+    np.testing.assert_allclose(
+        res2.theta, res.theta * [7 / 1000**1.5, 7 * np.sqrt(1e-3)], rtol=1e-5
+    )
 
 
 def test_kanterp_warm_start():
@@ -148,10 +184,11 @@ def _valid():
         lambda x, y, w: (x, y, np.where(np.arange(x.size) < 30, 0.0, w)),  # 2 points
         lambda x, y, w: (x, np.where(w > 0, np.nan, y), w),  # nan data with w > 0
         lambda x, y, w: (np.where(np.arange(x.size) == 3, np.nan, x), y, w),  # nan x
+        lambda x, y, w: (x, y, np.r_[np.zeros(x.size - 3), 1e3, 1e3, 5e-324]),  # underflow
     ],
 )
 def test_kanterp_invalid_inputs(change):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^(x|y|w|kanterp)"):
         kanterp(*change(*_valid()))
 
 

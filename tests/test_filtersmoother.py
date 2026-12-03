@@ -94,3 +94,34 @@ def test_fast_filter_ignores_masked_data():
     out = Kfilter_fast(10.0, x, y2, w, m0, P0)
     for a, b in zip(ref, out, strict=True):
         assert np.array_equal(a, b)
+
+
+def test_fast_matches_dense_gp():
+    """Kfilter_fast/RTSsmoother_fast, including the update at x[0], equal a dense GP.
+
+    The prior is f(x) = f0 + f0' s + q * (integrated Brownian motion), s = x - x[0],
+    with [f0, f0'] ~ N(m0, P0).
+    """
+    rng = np.random.default_rng(3)
+    N = 40
+    x = np.sort(rng.random(N))
+    y = np.cos(5 * x) + 0.1 * rng.standard_normal(N)
+    w = rng.uniform(5.0, 50.0, N)
+    m0 = np.array((0.2, -0.5))
+    P0 = np.array(((1.5, 0.2), (0.2, 4.0)))
+    sigmaf = 4.0
+    s = x - x[0]
+    B = np.stack((np.ones(N), s), axis=1)
+    smin = np.minimum.outer(s, s)
+    K = B @ P0 @ B.T + sigmaf**2 * (smin**3 / 3 + np.abs(np.subtract.outer(s, s)) * smin**2 / 2)
+    C = K + np.diag(1 / w)
+    r = y - B @ m0
+    mean = B @ m0 + K @ np.linalg.solve(C, r)
+    var = np.diag(K - K @ np.linalg.solve(C, K))
+    Z = r @ np.linalg.solve(C, r) + np.linalg.slogdet(C)[1]
+
+    m, P, Zf = Kfilter_fast(sigmaf, x, y, w, m0, P0)
+    ms, Ps = RTSsmoother_fast(m, P, x, sigmaf)
+    np.testing.assert_allclose(ms[:, 0], mean, rtol=1e-8, atol=1e-10)
+    np.testing.assert_allclose(Ps[:, 0, 0], var, rtol=1e-6)
+    np.testing.assert_allclose(Zf, Z, rtol=1e-9)

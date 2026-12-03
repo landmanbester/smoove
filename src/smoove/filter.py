@@ -151,8 +151,9 @@ def Kfilter_fast(sigmaf, x, y, w, m0, P0):
             k1 = pp01 * Sinv
             m[k, 0] = mp0 + k0 * v
             m[k, 1] = mp1 + k1 * v
-            P[k, 0, 0] = pp00 - k0 * pp00
-            P[k, 0, 1] = pp01 - k0 * pp01
+            # cancellation-free forms of Pp - K H Pp
+            P[k, 0, 0] = pp00 / (1.0 + w[k] * pp00)
+            P[k, 0, 1] = pp01 / (1.0 + w[k] * pp00)
             P[k, 1, 1] = pp11 - k1 * pp01
             Z += v * v * Sinv - np.log(Sinv)
         else:
@@ -195,7 +196,7 @@ def evidence_fast(sigmaf, x, y, w, m0, P0):
             f0 = f0 + k0 * v
             f1 = f1 + k1 * v
             p11 = p11 - k1 * p01
-            p01 = p01 - k0 * p01
-            p00 = p00 - k0 * p00
+            p01 = p01 / (1.0 + w[k] * p00)
+            p00 = p00 / (1.0 + w[k] * p00)
             Z += v * v * Sinv - np.log(Sinv)
     return Z

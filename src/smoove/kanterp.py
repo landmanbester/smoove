@@ -1,11 +1,11 @@
+import math
 import warnings
 from typing import NamedTuple
 
 import numba
 import numpy as np
-from scipy.optimize import brentq
 from scipy.optimize import fmin_l_bfgs_b as fmin
-from scipy.special import digamma
+from scipy.optimize import minimize_scalar
 
 from smoove.filter import Kfilter_fast, evidence_fast
 from smoove.smoother import RTSsmoother_fast
@@ -22,7 +22,9 @@ class KanterpResult(NamedTuple):
     """Result of ``kanterp``. Unpacks as ``theta, muf, covf, nu``.
 
     Attributes:
-        theta: ``[sigmaf, sigman]`` in the units of the inputs.
+        theta: ``[sigmaf, sigman]`` in the units of the inputs: ``sigmaf`` in units of
+            ``y / x**1.5`` and ``sigman`` in units of ``y * sqrt(w)``, i.e. the noise
+            standard deviation of a point with ``w == 1``.
         muf: Posterior mean of ``f`` at ``x``.
         covf: Posterior variance of ``f`` at ``x``.
         nu: Degrees of freedom of the Student-t noise.
@@ -38,7 +40,7 @@ def weighted_median(y: np.ndarray, w: np.ndarray) -> float:
     """Weighted median of ``y`` with non-negative weights ``w`` (not all zero)."""
     idx = np.argsort(y)
     cw = np.cumsum(w[idx])
-    return float(y[idx][np.searchsorted(cw, 0.5 * cw[-1])])
+    return y[idx][np.searchsorted(cw, 0.5 * cw[-1])]
 
 
 @numba.njit(nogil=True, cache=True)
@@ -68,30 +70,61 @@ def evidence_and_grad(logtheta, x, y, w, m0, P0):
     return Z, grad
 
 
-def update_nu(meantau: float, meanlogtau: float) -> float:
-    """Solve the Student-t M-step ``digamma(nu/2) - log(nu/2) = 1 + E[log tau] - E[tau]`` for nu.
+@numba.njit(nogil=True, cache=True)
+def best_start(logtheta, logsf_grid, logsn_grid, x, y, w, m0, P0):
+    """Lowest-evidence point among ``logtheta`` and a grid of ``log([sigmaf, sigman])``.
 
-    The left hand side increases with nu (towards 0), so the root is bracketed
-    by ``NU_BOUNDS`` or clipped to them.
+    The evidence has a flat plateau at small ``sigmaf`` (a straight-line fit) where
+    the gradient vanishes, so a local optimiser started there never leaves it. A
+    coarse grid finds the right basin for a few hundred microseconds.
     """
-    const = 1.0 + meanlogtau - meantau
+    best = logtheta.copy()
+    Zbest = evidence(logtheta, x, y, w, m0, P0)
+    trial = np.empty(2)
+    for a in logsf_grid:
+        for b in logsn_grid:
+            trial[0] = a
+            trial[1] = b
+            Z = evidence(trial, x, y, w, m0, P0)
+            if Z < Zbest:
+                Zbest = Z
+                best[:] = trial
+    return best
 
-    def g(nu):
-        return digamma(nu / 2) - np.log(nu / 2) - const
 
-    lo, hi = NU_BOUNDS
-    if g(lo) >= 0.0:
-        return lo
-    if g(hi) <= 0.0:
-        return hi
-    return float(brentq(g, lo, hi, xtol=1e-6))
+@numba.njit(nogil=True, cache=True)
+def t_negloglik(lognu, ressq):
+    """Negative log likelihood of standardised Student-t residuals, ``ressq = r**2``."""
+    nu = np.exp(lognu)
+    n = ressq.size
+    Z = n * (math.lgamma(nu / 2) - math.lgamma((nu + 1) / 2) + 0.5 * np.log(nu))
+    for i in range(n):
+        Z += 0.5 * (nu + 1) * np.log1p(ressq[i] / nu)
+    return Z
+
+
+def update_nu(ressq: np.ndarray) -> float:
+    """Maximum likelihood ``nu`` for standardised Student-t residuals ``ressq = r**2``.
+
+    This is the ECME update for ``nu``: it maximises the likelihood of the data
+    directly instead of taking an EM step through the weights, which converges in
+    a few iterations instead of creeping towards the optimum. Clipped to ``NU_BOUNDS``.
+    """
+    res = minimize_scalar(
+        t_negloglik,
+        bounds=np.log(NU_BOUNDS),
+        args=(ressq,),
+        method="bounded",
+        options={"xatol": 1e-4},
+    )
+    return float(np.exp(res.x))
 
 
 def kanterp(
     x: np.ndarray,
     y: np.ndarray,
     w: np.ndarray,
-    niter: int = 5,
+    niter: int = 20,
     nu: float = 2.0,
     tol: float = 1e-3,
     sigman_min: float | None = None,
@@ -105,8 +138,9 @@ def kanterp(
     integrated Wiener process (cubic smoothing spline) prior with ``f'' = sigmaf * white
     noise``. The Student-t noise is written as a Gaussian scale mixture and fitted with
     EM: each iteration fits ``sigmaf`` and ``sigman`` by maximising the Kalman filter
-    evidence, smooths with the RTS smoother, then updates the per-point weights and
-    (unless ``fixed_nu``) ``nu``.
+    evidence (L-BFGS-B started from the best of the previous estimate and a coarse
+    grid), smooths with the RTS smoother, then (unless ``fixed_nu``) fits ``nu`` to
+    the residuals by maximum likelihood and updates the per-point weights.
 
     Internally ``x`` is mapped to [0, 1], ``y`` is centred on its weighted median and
     scaled by its weighted median absolute deviation, and ``w`` is scaled to unit mean
@@ -118,15 +152,21 @@ def kanterp(
         y: Data, shape (N,). Entries where ``w == 0`` are ignored and may be non-finite.
         w: Non-negative relative inverse variances, shape (N,). ``w == 0`` marks missing
             data, and at least 3 entries must be non-zero.
-        niter: Maximum number of EM iterations.
-        nu: Initial (or, with ``fixed_nu``, fixed) degrees of freedom.
+        niter: Maximum number of EM iterations. Clean data usually converge in a few;
+            many outliers can need 10 to 20 before they are fully down-weighted.
+        nu: Initial (or, with ``fixed_nu``, fixed) degrees of freedom. Must be in
+            ``NU_BOUNDS`` unless ``fixed_nu`` is set, in which case ``np.inf`` gives
+            Gaussian noise.
         tol: Stop when the RMS change in ``muf`` between iterations, in units of the
             scale of ``y``, falls below ``tol``.
-        sigman_min: Lower bound on ``sigman`` in the units of ``theta``. Defaults to
-            1e-3 of the scale of ``y``.
+        sigman_min: Lower bound on ``sigman``, the noise standard deviation of a point
+            with ``w == 1`` (the noise at point i is ``sigman / sqrt(w[i])``). Defaults
+            to 1e-3 of the scale of ``y`` at the mean weight.
         fixed_nu: Keep ``nu`` fixed instead of estimating it.
-        theta0: Initial ``[sigmaf, sigman]`` in the units of ``theta``, for example the
-            ``theta`` of a previous call on similar data.
+        theta0: Candidate starting ``[sigmaf, sigman]`` for the first hyperparameter
+            optimisation, in the units of ``theta``, for example the ``theta`` of a
+            previous call on similar data. It is used if its evidence beats the
+            coarse grid; it does not shorten the EM iterations.
 
     Returns:
         KanterpResult with ``theta``, ``muf``, ``covf`` and ``nu``.
@@ -156,15 +196,23 @@ def kanterp(
         raise ValueError("y must be finite where w > 0")
     if niter < 1:
         raise ValueError(f"niter must be at least 1, got {niter}")
-    if not NU_BOUNDS[0] <= nu <= NU_BOUNDS[1]:
-        raise ValueError(f"nu must be in {NU_BOUNDS}, got {nu}")
+    if fixed_nu:
+        if not nu > 0.0:
+            raise ValueError(f"nu must be positive, got {nu}")
+    elif not NU_BOUNDS[0] <= nu <= NU_BOUNDS[1]:
+        raise ValueError(f"nu must be in {NU_BOUNDS} unless fixed_nu is set, got {nu}")
 
     # normalise x, y and w
     x0 = x[0]
     xscale = x[-1] - x[0]
     xn = (x - x0) / xscale
     wbar = w[I].mean()
-    wn = np.where(I, w / wbar, 0.0)
+    wn = w / wbar
+    I = wn > 0.0  # weights negligible next to the mean underflow to zero
+    if I.sum() < MIN_POINTS:
+        raise ValueError(
+            f"kanterp needs at least {MIN_POINTS} points with non-negligible weight, got {I.sum()}"
+        )
     yloc = weighted_median(y[I], wn[I])
     yscale = 1.4826 * weighted_median(np.abs(y[I] - yloc), wn[I])
     if yscale == 0.0:
@@ -180,15 +228,21 @@ def kanterp(
     else:
         sigman_lo = sigman_min / tscale[1]
     if not 0.0 < sigman_lo < SIGMAN_MAX:
-        raise ValueError(f"sigman_min out of range, got {sigman_min}")
+        raise ValueError(
+            f"sigman_min must be in (0, {SIGMAN_MAX * tscale[1]:.3e}) for these data, "
+            f"got {sigman_min}"
+        )
     bnds = (np.log(SIGMAF_BOUNDS), (np.log(sigman_lo), np.log(SIGMAN_MAX)))
     if theta0 is None:
         theta = np.array((10.0, 0.5))
     else:
-        theta = np.asarray(theta0, dtype=np.float64) / tscale
-        if theta.shape != (2,) or not np.all(theta > 0.0):
-            raise ValueError(f"theta0 must be two positive numbers, got {theta0}")
+        theta = np.asarray(theta0, dtype=np.float64)
+        if theta.shape != (2,) or not np.all(theta > 0.0) or not np.all(np.isfinite(theta)):
+            raise ValueError(f"theta0 must be two positive finite numbers, got {theta0}")
+        theta = theta / tscale
     logtheta = np.clip(np.log(theta), [b[0] for b in bnds], [b[1] for b in bnds])
+    logsf_grid = np.linspace(np.log(1e-2), np.log(1e3), 11)
+    logsn_grid = np.linspace(max(bnds[1][0], np.log(1e-2)), np.log(10.0), 7)
 
     # broad prior on [f, f'] at x[0] in normalised units
     m0 = np.zeros(2)
@@ -198,9 +252,15 @@ def kanterp(
     muf = None
     recoveries = 0
     k = 0
+    optimise = True
     while k < niter:
         weff = wn * tau
-        logtheta, _, _ = fmin(evidence_and_grad, logtheta, args=(xn, yn, weff, m0, P0), bounds=bnds)
+        if optimise:
+            start = best_start(logtheta, logsf_grid, logsn_grid, xn, yn, weff, m0, P0)
+            logtheta, _, _ = fmin(
+                evidence_and_grad, start, args=(xn, yn, weff, m0, P0), bounds=bnds
+            )
+        optimise = True
         sigmaf, sigman = np.exp(logtheta)
         m, P = Kfilter_fast(sigmaf, xn, yn, weff / sigman**2, m0, P0)[0:2]
         ms, Ps = RTSsmoother_fast(m, P, xn, sigmaf)
@@ -220,9 +280,12 @@ def kanterp(
                 RuntimeWarning,
                 stacklevel=2,
             )
+            # smooth at a smaller sigmaf and larger sigman without re-optimising,
+            # which would only return to the same optimum
             logtheta = np.clip(
                 logtheta + np.log((0.5, 10.0)), [b[0] for b in bnds], [b[1] for b in bnds]
             )
+            optimise = False
             continue
 
         converged = muf is not None and np.sqrt(np.mean((mufk - muf) ** 2)) < tol
@@ -231,13 +294,13 @@ def kanterp(
         if converged or k == niter:
             break
 
+        if np.isinf(nu):
+            continue  # Gaussian noise: tau stays 1
+        if not fixed_nu:
+            nu = update_nu(wn[I] * (yn[I] - muf[I]) ** 2 / sigman**2)
         # E-step: expected precision scale of each point under the Student-t model
         ressq = wn[I] * ((yn[I] - muf[I]) ** 2 + covf[I]) / sigman**2
-        tauI = (nu + 1) / (nu + ressq)
-        tau[I] = tauI
-        if not fixed_nu:
-            logtau = digamma((nu + 1) / 2) - np.log((nu + ressq) / 2)
-            nu = update_nu(np.mean(tauI), np.mean(logtau))
+        tau[I] = (nu + 1) / (nu + ressq)
 
     theta = np.exp(logtheta) * tscale
     return KanterpResult(theta, muf * yscale + yloc, covf * yscale**2, float(nu))
