@@ -36,9 +36,7 @@ def _predict(m: Array, P: Array, d: Array, q: Array) -> tuple[Array, Array]:
     return mp, Pp
 
 
-def Kfilter(
-    sigmaf: Array, x: Array, y: Array, w: Array, m0: Array, P0: Array
-) -> tuple[Array, Array, Array]:
+def Kfilter(sigmaf: Array, x: Array, y: Array, w: Array, m0: Array, P0: Array) -> tuple[Array, Array, Array]:
     """Kalman filter for the 2nd order integrated Wiener process.
 
     Same recursion as ``smoove.filter.Kfilter_fast``. The state is ``[f, f']`` and

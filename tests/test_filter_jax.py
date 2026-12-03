@@ -65,9 +65,7 @@ def test_jax_evidence_gradient(seed: int) -> None:
         return evidence_fast(np.exp(lt[0]), x, y, w / np.exp(lt[1]) ** 2, m0, P0)
 
     h = 1e-5
-    gfd = np.array(
-        [(loss_np(logtheta + h * e) - loss_np(logtheta - h * e)) / (2 * h) for e in np.eye(2)]
-    )
+    gfd = np.array([(loss_np(logtheta + h * e) - loss_np(logtheta - h * e)) / (2 * h) for e in np.eye(2)])
     np.testing.assert_allclose(g, gfd, rtol=1e-6, atol=1e-6)
 
 
