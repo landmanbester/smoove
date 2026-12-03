@@ -108,9 +108,8 @@ def test_ifiltersmoother(a, b, N):
     muf, covf, Z = IKfilter(sigmaf, x, y, w, m0, P0, h, hjac)
     # mus, covs = RTSsmoother(muf, covf, x, sigmaf)
 
-    # Smoke test only, while the experiment is in progress: the optimal sigmaf
-    # currently sits at the top of the grid and only ~35% of log f lies within
-    # 1-sigma of the filtered mean, so no coverage check yet.
+    # Smoke test only: the sigmaf grid above stops short of the optimum (~30), so
+    # no coverage check yet. See the TODO above IKfilter in smoove/filter.py.
     assert np.all(np.isfinite(muf))
     assert np.all(np.isfinite(Z))
     assert np.all(covf[:, 0, 0] > 0)

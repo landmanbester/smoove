@@ -94,6 +94,17 @@ def Kfilter2(sigmaf, x, y, w, m0, P0, H):
     return m, P, Z
 
 
+# TODO(IKfilter, ICKfilter): known weaknesses, to fix before these leave WIP.
+# - Z uses v = y - h(x) at the last linearisation point, i.e. the residual after
+#   the update. It should be the corrected prediction error v + H (x - mp) used in
+#   the state update, which reduces to y - H mp for linear h.
+# - eps starts at 1.0, so tol >= 1 skips the loop and K, H, v, Sinv are unset; the
+#   loop should run at least once, and maxit < 1 should raise.
+# - test_ifiltersmoother picks sigmaf on linspace(1e-4, 10), but the optimum for its
+#   data is ~30. At the optimum about 79% of log f lies within 1-sigma of the
+#   filtered mean (35% at sigmaf = 10), so the test only smoke-tests for now.
+# - Kfilter-style details: x[0] is never assimilated, w <= 1e-6 counts as missing
+#   (see Kfilter_fast for the w > 0 weight form), and the loop variable shadows x.
 @numba.njit(nogil=True, cache=True)
 def IKfilter(sigmaf, x, y, w, m0, P0, h, hjac, tol=1e-4, maxit=10):
     """
