@@ -203,6 +203,35 @@ def test_kanterp_raises_when_smoother_fails(monkeypatch):
         kanterp(*_valid())
 
 
+def test_kanterp_recovers_from_smoother_failure(monkeypatch):
+    """A failure above some sigmaf is avoided by refitting with sigmaf capped."""
+    import smoove.kanterp as mod
+
+    x, y, w, f, _ = binned_data()
+    ref = kanterp(x, y, w)
+    seen = []
+    orig = mod.RTSsmoother_fast
+
+    def spy(m, P, x, sigmaf):
+        seen.append(sigmaf)
+        return orig(m, P, x, sigmaf)
+
+    monkeypatch.setattr(mod, "RTSsmoother_fast", spy)
+    kanterp(x, y, w)
+    threshold = 0.8 * max(seen)
+
+    def flaky(m, P, x, sigmaf):
+        if sigmaf > threshold:
+            return np.full_like(m, np.nan), np.full_like(P, np.nan)
+        return orig(m, P, x, sigmaf)
+
+    monkeypatch.setattr(mod, "RTSsmoother_fast", flaky)
+    with pytest.warns(RuntimeWarning, match="non-finite"):
+        res = kanterp(x, y, w)
+    assert np.all(np.isfinite(res.muf))
+    assert np.sqrt(np.mean((res.muf - f) ** 2)) < 2 * np.sqrt(np.mean((ref.muf - f) ** 2)) + 0.02
+
+
 def test_kanterp_speed():
     """pfb-imaging calls kanterp thousands of times on ~32 bins."""
     x, y, w, _, _ = binned_data()

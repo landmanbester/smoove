@@ -92,6 +92,27 @@ def best_start(logtheta, logsf_grid, logsn_grid, x, y, w, m0, P0):
     return best
 
 
+def fit_theta(logtheta, bnds, x, y, w, m0, P0):
+    """Maximise the evidence over ``log([sigmaf, sigman])`` within ``bnds``.
+
+    L-BFGS-B starts from ``logtheta`` and, if a coarse grid finds a lower evidence,
+    also from the best grid point; the lower of the two optima is kept. Either start
+    alone can end in the wrong basin.
+    """
+    (sf_lo, sf_hi), (sn_lo, sn_hi) = bnds
+    sf_grid = np.clip(np.linspace(np.log(1e-2), np.log(1e3), 11), sf_lo, sf_hi)
+    sn_start = max(sn_lo, np.log(1e-2))
+    sn_grid = np.linspace(sn_start, max(sn_start, min(sn_hi, np.log(10.0))), 7)
+    prev = np.clip(logtheta, (sf_lo, sn_lo), (sf_hi, sn_hi))
+    start = best_start(prev, sf_grid, sn_grid, x, y, w, m0, P0)
+    best, Zbest, _ = fmin(evidence_and_grad, prev, args=(x, y, w, m0, P0), bounds=bnds)
+    if not np.array_equal(start, prev):
+        other, Z, _ = fmin(evidence_and_grad, start, args=(x, y, w, m0, P0), bounds=bnds)
+        if Z < Zbest:
+            best = other
+    return best
+
+
 @numba.njit(nogil=True, cache=True)
 def t_negloglik(lognu, ressq):
     """Negative log likelihood of standardised Student-t residuals, ``ressq = r**2``."""
@@ -232,7 +253,10 @@ def kanterp(
             f"sigman_min must be in (0, {SIGMAN_MAX * tscale[1]:.3e}) for these data, "
             f"got {sigman_min}"
         )
-    bnds = (np.log(SIGMAF_BOUNDS), (np.log(sigman_lo), np.log(SIGMAN_MAX)))
+    bnds = (
+        (np.log(SIGMAF_BOUNDS[0]), np.log(SIGMAF_BOUNDS[1])),
+        (np.log(sigman_lo), np.log(SIGMAN_MAX)),
+    )
     if theta0 is None:
         theta = np.array((10.0, 0.5))
     else:
@@ -240,9 +264,7 @@ def kanterp(
         if theta.shape != (2,) or not np.all(theta > 0.0) or not np.all(np.isfinite(theta)):
             raise ValueError(f"theta0 must be two positive finite numbers, got {theta0}")
         theta = theta / tscale
-    logtheta = np.clip(np.log(theta), [b[0] for b in bnds], [b[1] for b in bnds])
-    logsf_grid = np.linspace(np.log(1e-2), np.log(1e3), 11)
-    logsn_grid = np.linspace(max(bnds[1][0], np.log(1e-2)), np.log(10.0), 7)
+    logtheta = np.log(theta)
 
     # broad prior on [f, f'] at x[0] in normalised units
     m0 = np.zeros(2)
@@ -252,15 +274,9 @@ def kanterp(
     muf = None
     recoveries = 0
     k = 0
-    optimise = True
     while k < niter:
         weff = wn * tau
-        if optimise:
-            start = best_start(logtheta, logsf_grid, logsn_grid, xn, yn, weff, m0, P0)
-            logtheta, _, _ = fmin(
-                evidence_and_grad, start, args=(xn, yn, weff, m0, P0), bounds=bnds
-            )
-        optimise = True
+        logtheta = fit_theta(logtheta, bnds, xn, yn, weff, m0, P0)
         sigmaf, sigman = np.exp(logtheta)
         m, P = Kfilter_fast(sigmaf, xn, yn, weff / sigman**2, m0, P0)[0:2]
         ms, Ps = RTSsmoother_fast(m, P, xn, sigmaf)
@@ -269,23 +285,21 @@ def kanterp(
 
         if not (np.all(np.isfinite(mufk)) and np.all(np.isfinite(covfk))):
             recoveries += 1
-            if recoveries > MAX_RECOVERIES:
+            sf_cap = logtheta[0] + np.log(0.5)
+            if recoveries > MAX_RECOVERIES or sf_cap <= bnds[0][0]:
                 raise RuntimeError(
                     f"kanterp: smoother produced non-finite values {recoveries} times "
                     f"(last sigmaf={sigmaf:.3e}, sigman={sigman:.3e} in normalised units)"
                 )
             warnings.warn(
                 f"kanterp: non-finite smoother output at sigmaf={sigmaf:.3e}, "
-                f"sigman={sigman:.3e} (normalised units), retrying with a smoother fit",
+                f"sigman={sigman:.3e} (normalised units), refitting with sigmaf at most "
+                f"half of that",
                 RuntimeWarning,
                 stacklevel=2,
             )
-            # smooth at a smaller sigmaf and larger sigman without re-optimising,
-            # which would only return to the same optimum
-            logtheta = np.clip(
-                logtheta + np.log((0.5, 10.0)), [b[0] for b in bnds], [b[1] for b in bnds]
-            )
-            optimise = False
+            # cap sigmaf below the failing value, so the refit cannot return to it
+            bnds = ((bnds[0][0], sf_cap), bnds[1])
             continue
 
         converged = muf is not None and np.sqrt(np.mean((mufk - muf) ** 2)) < tol
@@ -295,8 +309,10 @@ def kanterp(
             break
 
         if np.isinf(nu):
-            continue  # Gaussian noise: tau stays 1
-        if not fixed_nu:
+            break  # Gaussian noise: tau stays 1, so the fit is final
+        # the first fit is Gaussian, so outliers can hide in its residuals; take one
+        # E-step at the initial nu before fitting nu
+        if not fixed_nu and k > 1:
             nu = update_nu(wn[I] * (yn[I] - muf[I]) ** 2 / sigman**2)
         # E-step: expected precision scale of each point under the Student-t model
         ressq = wn[I] * ((yn[I] - muf[I]) ** 2 + covf[I]) / sigman**2
