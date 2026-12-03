@@ -37,6 +37,9 @@ dependencies = [
     "sympy>=1.14"
 ]
 
+[project.optional-dependencies]
+jax = ["jax>=0.4.30"]
+
 
 [project.urls]
 Homepage = "https://github.com/landmanbester/smoove"
@@ -49,10 +52,12 @@ dev = [
     "pytest>=6.2.2",
     "ruff>=0.1.0",
     "pre-commit>=4.0.0",
-    "matplotlib>=3.10.7"
+    "matplotlib>=3.10.7",
+    "jax>=0.4.30",
 ]
 test = [
     "pytest>=6.2.2",
+    "jax>=0.4.30",
 ]
 
 [tool.ruff]
