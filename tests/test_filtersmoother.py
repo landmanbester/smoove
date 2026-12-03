@@ -1,14 +1,9 @@
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
-from jax import value_and_grad
 from numba import njit
 
 from smoove.filter import IKfilter, Kfilter, Kfilter2, Kfilter_fast, evidence_fast
 from smoove.smoother import RTSsmoother, RTSsmoother_fast
-
-jax.config.update("jax_enable_x64", True)
 
 pmp = pytest.mark.parametrize
 
@@ -20,6 +15,8 @@ def func(x, a, b, c):
 
 
 def func2(x, a, b):
+    import jax.numpy as jnp
+
     return jnp.exp(a * jnp.sin(b * x))
 
 
@@ -67,9 +64,14 @@ def test_filtersmoother(a, b, c, N):
 @pmp("b", (15,))
 @pmp("N", (128, 512))
 def test_ifiltersmoother(a, b, N):
+    # jax only differentiates func2 here; the arm64 CI job installs `full` without it
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+
     np.random.seed(42)
     x = jnp.linspace(0.1, 0.9, N)
-    fdf = value_and_grad(func2)
+    fdf = jax.value_and_grad(func2)
     f = np.zeros(N)
     df = np.zeros(N)
     for i in range(N):
