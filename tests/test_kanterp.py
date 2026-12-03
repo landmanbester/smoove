@@ -135,6 +135,14 @@ def test_kanterp_invalid_theta0(theta0):
         kanterp(*_valid(), theta0=theta0)
 
 
+@pmp("seed", range(10))
+def test_kanterp_fits_nu(seed):
+    """nu is fitted even when muf converges early; clean data come out near Gaussian."""
+    x, y, w, _, _ = binned_data(outlier=0.0, seed=seed)
+    assert kanterp(x, y, w).nu > 10.0
+    assert kanterp(x, np.full_like(y, 1.5), w).nu > 10.0  # constant data
+
+
 def test_kanterp_scale_invariance():
     x, y, w, _, _ = binned_data()
     res = kanterp(x, y, w)

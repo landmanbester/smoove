@@ -92,7 +92,15 @@ def best_start(logtheta, logsf_grid, logsn_grid, x, y, w, m0, P0):
     return best
 
 
-def fit_theta(logtheta, bnds, x, y, w, m0, P0):
+def fit_theta(
+    logtheta: np.ndarray,
+    bnds: tuple[tuple[float, float], tuple[float, float]],
+    x: np.ndarray,
+    y: np.ndarray,
+    w: np.ndarray,
+    m0: np.ndarray,
+    P0: np.ndarray,
+) -> np.ndarray:
     """Maximise the evidence over ``log([sigmaf, sigman])`` within ``bnds``.
 
     L-BFGS-B starts from ``logtheta`` and, if a coarse grid finds a lower evidence,
@@ -273,6 +281,7 @@ def kanterp(
     tau = np.ones_like(yn)
     muf = None
     recoveries = 0
+    nu_fitted = fixed_nu or np.isinf(nu)  # no convergence before nu is fitted once
     k = 0
     while k < niter:
         weff = wn * tau
@@ -302,7 +311,7 @@ def kanterp(
             bnds = ((bnds[0][0], sf_cap), bnds[1])
             continue
 
-        converged = muf is not None and np.sqrt(np.mean((mufk - muf) ** 2)) < tol
+        converged = nu_fitted and muf is not None and np.sqrt(np.mean((mufk - muf) ** 2)) < tol
         muf, covf = mufk, covfk
         k += 1
         if converged or k == niter:
@@ -314,6 +323,7 @@ def kanterp(
         # E-step at the initial nu before fitting nu
         if not fixed_nu and k > 1:
             nu = update_nu(wn[I] * (yn[I] - muf[I]) ** 2 / sigman**2)
+            nu_fitted = True
         # E-step: expected precision scale of each point under the Student-t model
         ressq = wn[I] * ((yn[I] - muf[I]) ** 2 + covf[I]) / sigman**2
         tau[I] = (nu + 1) / (nu + ressq)
